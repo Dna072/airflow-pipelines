@@ -1,234 +1,497 @@
-# Data Pipelines with Airflow
+# Enterprise Cloud Data Warehouse for Music Streaming Analytics
 
-## Introduction
-A music streaming company, Sparkify, has decided that it is time to introduce more automation and monitoring
-to their data warehouse ETL pipelines and come to the conclusion that the best tool to achieve this is Apache
-Airflow.
+[![Apache Airflow](https://img.shields.io/badge/Apache%20Airflow-2.6-017CEE?logo=apacheairflow&logoColor=white)](https://airflow.apache.org/)
+[![Amazon Redshift](https://img.shields.io/badge/Amazon%20Redshift-Analytics-FF9900?logo=amazon-aws&logoColor=white)](https://aws.amazon.com/redshift/)
+[![Amazon S3](https://img.shields.io/badge/Amazon%20S3-Data%20Lake-569A31?logo=amazons3&logoColor=white)](https://aws.amazon.com/s3/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+[![Python](https://img.shields.io/badge/Python-3.x-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![SQL](https://img.shields.io/badge/SQL-Redshift-4479A1?logo=postgresql&logoColor=white)](https://aws.amazon.com/redshift/)
 
-They have decided to bring you into the project and expect you to create high grade data pipelines that are dynamic
-and build from reusable tasks, can be monitored, and allow easy backfills. They have also noted that data quality 
-plays a big part when analyses are executed on top the data warehouse and want to run tests against their datasets
-after the ETL steps have been executed to catch any discrepancies in the datasets.
+> Orchestrated ETL for music streaming analytics — ingest raw event and song metadata from S3, transform into a Redshift star schema, and enforce data quality with reusable Airflow operators.
 
-The source data resides in S3 and needs to be processed in Sparkify's data warehouse in Amazon Redshift.
-The source datasets consist of JSON logs that tell about user activity in the application and JSON metadata
-about the songs the users listen to.
+---
 
-### Project Datasets
-Two datasets stored in S3
-- Song data: `s3://udacity-dend/song-data`
-- Log data: `s3://udacity-dend/log_data`
+## Table of Contents
 
-To properly read log data `s3://udacity-dend/log_data`, we use the metadata file
-- Log metadata: `s3://udacity-dend/log_json_path.json`
+- [Executive Summary](#executive-summary)
+- [Architecture](#architecture)
+- [Technology Stack](#technology-stack)
+- [Data Model](#data-model)
+- [Pipeline Workflow](#pipeline-workflow)
+- [Features](#features)
+- [Performance Considerations](#performance-considerations)
+- [Running Locally](#running-locally)
+- [Future Improvements](#future-improvements)
+- [Lessons Learned](#lessons-learned)
+- [Repository Structure](#repository-structure)
+- [Screenshots](#screenshots)
+- [Why This Project Matters](#why-this-project-matters)
 
-#### Song Dataset
-This a subset of real data from the [Million Song Dataset](http://millionsongdataset.com/). 
-Each file is in JSON format and contains metadata about a song and the artist of that song.
-The files are partitioned by the first three letters of each song's track ID, like this:
-```
-song_data/A/B/C/TRABCEI128F424C983.json
-song_data/A/A/B/TRAABJL12903CDCF1A.json
-```
-A single song file e.g. `TRAABJL12903CDCF1A.json` looks like this:
-```json
-{ "num_songs": 1, 
-  "artist_id": "ARJIE2Y1187B994AB7", 
-  "artist_latitude": null, 
-  "artist_longitude": null, 
-  "artist_location": "", 
-  "artist_name": "Line Renaud", 
-  "song_id": "SOUPIRU12A6D4FA1E1", 
-  "title": "Der Kleine Dompfaff", 
-  "duration": 152.92036, 
-  "year": 0}
-```
+---
 
-#### Log Dataset
-The log dataset consists of log files in JSON format generated
-by this [event simulator](https://github.com/Interana/eventsim) based
-on the songs in the dataset above. These simulate app activity logs from
-an imaginary music streaming app based on configuration settings.
+## Executive Summary
 
-The log files in the dataset you'll be working with are partitioned by year and
-month. For example:
-```
-log_data/2018/11/2018-11-12-events.json
-log_data/2018/11/2018-11-13-events.json
-```
-Here's an example of data in the log file:
-```json
-{
-  "artist":null,
-  "auth":"Logged In",
-  "firstName":"Adler",
-  "gender":"M",
-  "itemInSession":0,
-  "lastName":"Barrera",
-  "length":null,
-  "level":"free",
-  "location":"New York-Newark-Jersey City, NY-NJ-PA",
-  "method":"GET",
-  "page":"Home",
-  "registration":1540835983796.0,
-  "sessionId":248,
-  "song":null,
-  "status":200,
-  "ts":1541470364796,
-  "userAgent":"\\"Mozilla\\/5.0 (Macintosh; Intel Mac OS X 10_9_4) AppleWebKit\\/537.78.2 (KHTML, like Gecko) Version\\/7.0.6 Safari\\/537.78.2\\"",
-  "userId":"100"
-} 
-```
+Music streaming platforms generate continuous streams of user activity and catalog metadata. Without a reliable warehouse pipeline, product, growth, and data science teams are forced to query raw JSON logs — slow, inconsistent, and unsuitable for recurring analytics.
 
-#### Log JSON Metadata
-The `log_json_path.json` file is used when loading JSON data into Redshift.
-It specifies the structure of the JSON data so Redshift can properly parse and load it into
-staging tables.
+This project delivers an **end-to-end cloud data warehouse pipeline** that:
 
-Here's the content of the `log_json_path.json`
-```json
-{
-  "jsonpaths": [
-    "$.artist",
-    "$.auth",
-    "$.firstName",
-    "$.lastName",
-    "$.gender",
-    "$.itemInSession",
-    "$.length",
-    "$.level",
-    "$.location",
-    "$.method",
-    "$.page",
-    "$.registration",
-    "$.sessionId",
-    "$.song",
-    "$.status",
-    "$.ts",
-    "$.userAgent",
-    "$.userId"
-  ]
-}
+| Business Need | How This Pipeline Addresses It |
+|---|---|
+| Trusted listening analytics | Transforms raw events into a curated `songplays` fact table |
+| Consistent dimensional context | Maintains user, song, artist, and time dimensions |
+| Operational reliability | Orchestrates ETL with Airflow retries, logging, and quality gates |
+| Analyst-ready data | Exposes a star schema optimized for BI and ad-hoc SQL |
+
+**Value generated**
+
+- **Faster time-to-insight** — analysts query dimensional models instead of nested JSON
+- **Lower operational risk** — automated quality checks fail the pipeline when row counts or null constraints break expectations
+- **Reusable engineering patterns** — custom Airflow operators encapsulate staging, fact loads, dimension loads, and validation
+- **Cloud-native scale** — S3 as the landing zone and Redshift `COPY` for bulk parallel ingest
+
+Built as a production-style reference implementation for engineering managers and hiring teams evaluating data platform design skills.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Sources["Source Systems"]
+        APP["Music App Event Logs<br/>(JSON, partitioned by year/month)"]
+        CAT["Song Catalog Metadata<br/>(JSON, Million Song Dataset subset)"]
+    end
+
+    subgraph Lake["Object Storage"]
+        S3["Amazon S3<br/>log-data / song-data / JSONPaths"]
+    end
+
+    subgraph Orchestration["Orchestration Layer"]
+        AF["Apache Airflow 2.6<br/>CeleryExecutor · Docker Compose"]
+        PG["PostgreSQL<br/>Airflow Metadata"]
+        REDIS["Redis<br/>Celery Broker"]
+    end
+
+    subgraph Warehouse["Analytics Warehouse — Amazon Redshift"]
+        STG["Staging Layer<br/>staging_events · staging_songs"]
+        XFORM["Transformation Layer<br/>Custom Operators + SQL"]
+        STAR["Star Schema<br/>fact_songplays + dimensions"]
+    end
+
+    subgraph Consumers["Downstream"]
+        BI["BI / Reporting / Ad-hoc SQL"]
+    end
+
+    APP --> S3
+    CAT --> S3
+    S3 -->|"Redshift COPY"| STG
+    AF --> STG
+    AF --> XFORM
+    AF --> STAR
+    PG -.-> AF
+    REDIS -.-> AF
+    STG --> XFORM --> STAR --> BI
 ```
 
-## Setting up Cloud Infrastructure in AWS for the Data Warehouse
-This sections requires some AWS knowledge and an account. 
+**Design intent:** keep raw data immutable in S3, stage into Redshift for bulk load throughput, transform into analytics-friendly tables, and gate publication with SQL-based quality checks before the DAG completes.
 
-### Creating an IAM User
-We will create an IAM user with permissions IAMFullAccess, S3ReadOnly and RedshiftFullAccess. 
-Visit [Create an IAM user in your AWS account](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html) to
-learn to users and attach permission policies to the user. The user does not need to have
-access to the AWS management console. 
+---
 
-Once you have your AWS user created and permissions attached, we need to generate access keys.
-The access key and secret is set in the file `.env`. Create a `.env` file with content from
-template file `env.template`
-Under the [AWS] section input `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
-```properties
-AWS_ACCESS_KEY_ID=xxxx
-AWS_SECRET_ACCESS_KEY=xxxx
+## Technology Stack
+
+| Layer | Technology | Role |
+|:---|:---|:---|
+| Language | ![Python](https://img.shields.io/badge/-Python-3776AB?logo=python&logoColor=white) | Custom operators, DAG definitions, configuration |
+| Query | ![SQL](https://img.shields.io/badge/-SQL-4479A1?logo=postgresql&logoColor=white) | Staging DDL, transformations, quality tests |
+| Orchestration | ![Airflow](https://img.shields.io/badge/-Apache%20Airflow%202.6-017CEE?logo=apacheairflow&logoColor=white) | Scheduling, retries, task graph, connections |
+| Executor | CeleryExecutor + Redis | Distributed task execution for local stack |
+| Metadata DB | ![PostgreSQL](https://img.shields.io/badge/-PostgreSQL%2013-4169E1?logo=postgresql&logoColor=white) | Airflow metastore |
+| Data Lake | ![S3](https://img.shields.io/badge/-Amazon%20S3-569A31?logo=amazons3&logoColor=white) | Source JSON event & song files |
+| Warehouse | ![Redshift](https://img.shields.io/badge/-Amazon%20Redshift-FF9900?logo=amazon-aws&logoColor=white) | Staging + star schema analytics store |
+| Auth / Access | AWS IAM credentials | S3 read + Redshift connectivity via Airflow connections |
+| Packaging | ![Docker](https://img.shields.io/badge/-Docker%20Compose-2496ED?logo=docker&logoColor=white) | Local Airflow webserver, scheduler, worker, triggerer |
+| Config | `python-dotenv` + `.env` | Environment variables for ports, AWS, and Redshift |
+
+<details>
+<summary><strong>What is intentionally not claimed</strong></summary>
+
+This repository does **not** currently use AWS Glue, Apache Spark, dbt, Terraform, or GitHub Actions. Those appear under [Future Improvements](#future-improvements) as realistic next steps — not as implemented components.
+
+</details>
+
+---
+
+## Data Model
+
+The warehouse follows a classic **star schema**: one central fact table surrounded by denormalized dimensions. This pattern is chosen for music streaming analytics because:
+
+1. **Songplays are the grain of business questions** — “who listened to what, when, and where”
+2. **Dimensions change slowly** relative to event volume
+3. **BI tools and SQL analysts** join efficiently from a single fact out to descriptive attributes
+4. **Quality checks** can target null keys and expected entity counts per dimension
+
+```mermaid
+erDiagram
+    FACT_SONGPLAYS ||--o{ DIM_USERS : "userid"
+    FACT_SONGPLAYS ||--o{ DIM_SONGS : "songid"
+    FACT_SONGPLAYS ||--o{ DIM_ARTISTS : "artistid"
+    FACT_SONGPLAYS ||--o{ DIM_TIME : "start_time"
+
+    FACT_SONGPLAYS {
+        varchar playid PK
+        timestamp start_time
+        int userid
+        varchar level
+        varchar songid
+        varchar artistid
+        int sessionid
+        varchar location
+        varchar user_agent
+    }
+
+    DIM_USERS {
+        int userid PK
+        varchar first_name
+        varchar last_name
+        varchar gender
+        varchar level
+    }
+
+    DIM_SONGS {
+        varchar songid PK
+        varchar title
+        varchar artistid
+        int year
+        numeric duration
+    }
+
+    DIM_ARTISTS {
+        varchar artistid PK
+        varchar name
+        varchar location
+        numeric latitude
+        numeric longitude
+    }
+
+    DIM_TIME {
+        timestamp start_time PK
+        int hour
+        int day
+        int week
+        varchar month
+        int year
+        varchar weekday
+    }
 ```
 
-### Configure AWS Redshift Serverless
-Visit [Get started with Amazon Redshift Serverless data warehouses](https://docs.aws.amazon.com/redshift/latest/gsg/new-user-serverless.html#serverless-console-resource-creation)
- to set up a Redshift Serverless cluster
+### Fact Table
 
-### Copy S3 Data
-The data for the project is stored in Udacity's S3 bucket. This bucket is in the US West Region.
-To simply things, copy the data to your bucket in the same AWS Region as your Redshift serverless cluster
-to reduce data transfer costs.
+| Table | Grain | Description |
+|---|---|---|
+| `fact_songplays_table` | One row per `NextSong` play event | Built by joining staged events to song metadata on title, artist, and duration; surrogate `songplay_id` derived via `md5(sessionid \|\| start_time)` |
 
-Create an S3 bucket using the AWS Cloudshell in the AWS Console. Here's an example command
-```commandline
-aws s3 mb s3://<your-bucket-name>
+### Dimension Tables
+
+| Table | Source | Description |
+|---|---|---|
+| `dim_users_table` | Staging events | Distinct listeners and subscription `level` |
+| `dim_songs_table` | Staging songs | Track catalog attributes |
+| `dim_artists_table` | Staging songs | Artist identity and geo attributes |
+| `dim_time_table` | Fact songplays | Calendar breakdown (hour, day, week, month, year, weekday) for time-series analysis |
+
+### Staging Tables
+
+| Table | Purpose |
+|---|---|
+| `staging_events` | Landing zone for application JSON logs (`DISTSTYLE EVEN`) |
+| `staging_songs` | Landing zone for song catalog JSON (`DISTSTYLE EVEN`) |
+
+> DDL for the logical warehouse schema also lives in [`create_tables.sql`](create_tables.sql). Runtime loads create analytics tables via operator-driven `CREATE TABLE … AS` patterns (`fact_*` / `dim_*` naming).
+
+---
+
+## Pipeline Workflow
+
+The DAG (`final_project`) runs on an **hourly schedule** (`0 * * * *`) with parallel staging, a fact load bottleneck, fan-out dimension loads, and a terminal quality gate.
+
+```mermaid
+flowchart LR
+    A[Begin execution] --> B[Stage events<br/>S3 → Redshift]
+    A --> C[Stage songs<br/>S3 → Redshift]
+    B --> D[Load songplays fact]
+    C --> D
+    D --> E[Load users dim]
+    D --> F[Load songs dim]
+    D --> G[Load artists dim]
+    D --> H[Load time dim]
+    E --> I[Data quality checks]
+    F --> I
+    G --> I
+    H --> I
+    I --> J[Stop execution]
 ```
 
-Copy the data from the udacity bucket to the home cloudshell directory:
-```commandline
-aws s3 cp s3://udacity-dend/log-data/ ~/log-data/ --recursive
-aws s3 cp s3://udacity-dend/song-data/ ~/song-data/ --recursive
-aws s3 cp s3://udacity-dend/log_json_path.json ~/
+### Stage-by-stage walkthrough
+
+| Stage | Operator | What happens |
+|---|---|---|
+| **1. Begin** | `DummyOperator` | Marks DAG start |
+| **2. Stage Events** | `StageToRedshiftOperator` | Drops/recreates `staging_events`, `COPY` from `s3://{bucket}/log-data` using a JSONPaths file |
+| **3. Stage Songs** | `StageToRedshiftOperator` | Drops/recreates `staging_songs`, `COPY` from `s3://{bucket}/song-data` with `FORMAT AS JSON 'auto'` |
+| **4. Load Fact** | `LoadFactOperator` | Builds `fact_songplays_table` from `NextSong` events left-joined to songs |
+| **5. Load Dimensions** | `LoadDimensionOperator` × 4 | Rebuilds user, song, artist, and time dimensions (default truncate-insert / delete-load) |
+| **6. Quality Gate** | `DataQualityOperator` | Runs SQL assertions (null checks + expected counts); fails the task on mismatch |
+| **7. Stop** | `DummyOperator` | Marks successful completion |
+
+### Source datasets
+
+| Dataset | Format | Partitioning | Notes |
+|---|---|---|---|
+| Event logs | JSON | `year/month` path layout | Simulated streaming app activity |
+| Song metadata | JSON | Track-ID prefix paths | Subset of the [Million Song Dataset](http://millionsongdataset.com/) |
+| Log JSONPaths | JSON | Single file | Guides Redshift JSON parsing for event columns |
+
+---
+
+## Features
+
+Production-oriented capabilities implemented in this codebase:
+
+| Capability | Implementation |
+|---|---|
+| **Reusable operators** | Four custom Airflow operators for stage, fact, dimension, and quality — parameterized for connection IDs, tables, and SQL |
+| **Bulk cloud ingest** | Redshift `COPY` from S3 for high-throughput JSON loads |
+| **Parallel staging** | Events and songs stage concurrently before the fact join |
+| **Dimension load modes** | `LoadDimensionOperator` supports delete-load (default) and append-only |
+| **Backfill-ready S3 keys** | Stage operator renders `s3_key` with Airflow execution context for time-partitioned paths |
+| **Data validation** | Configurable SQL test cases with expected results; task fails if any check fails |
+| **Logging** | Structured Airflow task logs for credential lookup, `COPY`, table rebuilds, and quality outcomes |
+| **Error handling & retries** | `retries=3`, `retry_delay=5 minutes`, `depends_on_past=False`, `email_on_retry=False` |
+| **Idempotent re-runs** | Staging and analytical tables are dropped/recreated (or delete-loaded), so DAG re-execution produces a clean snapshot |
+| **Automation** | Hourly schedule with catchup disabled for controlled local/cloud runs |
+| **Secrets via Airflow connections** | AWS and Redshift credentials stored as Airflow connections; S3 bucket as an Airflow Variable |
+| **Containerized local platform** | Docker Compose stack: webserver, scheduler, Celery worker, triggerer, Postgres, Redis |
+
+<details>
+<summary><strong>Data quality checks currently configured</strong></summary>
+
+| Check | Expectation |
+|---|---|
+| Null `user_id` in `dim_users_table` | `0` |
+| User row count | `104` |
+| Null `user_id` in `fact_songplays_table` | `0` |
+| Null `artist_id` in `dim_artists_table` | `0` |
+| Artist row count | `21754` |
+
+</details>
+
+---
+
+## Performance Considerations
+
+| Technique | How it is applied |
+|---|---|
+| **Parallel processing** | Independent staging tasks run in parallel; dimension loads fan out after the fact table is ready |
+| **Redshift `COPY`** | Bulk ingest from S3 — preferred over row-by-row inserts for warehouse loads |
+| **EVEN distribution on staging** | `DISTSTYLE EVEN` on staging tables spreads temporary load work evenly across slices |
+| **Source partitioning awareness** | Log data is organized by year/month; song data by track-ID prefixes — stage keys can be templated for narrower reads during backfills |
+| **Star schema query shape** | Fact + dimension design reduces wide JSON scans for common analytical questions |
+| **Celery workers** | Local Compose stack uses CeleryExecutor so tasks can execute across worker processes |
+
+### Optimization opportunities (not yet hardcoded in runtime CTAS tables)
+
+For larger production datasets, the next performance pass would typically add:
+
+- **Distribution keys** on high-cardinality join columns (e.g., `userid`, `songid`) for the fact table
+- **Sort keys** on `start_time` to accelerate time-range filters and merges
+- **Selective incremental loads** using execution-date-scoped S3 prefixes instead of full-prefix copies every run
+
+---
+
+## Running Locally
+
+### Prerequisites
+
+- Docker Desktop (or Docker Engine + Compose)
+- An AWS account with:
+  - IAM user/keys with S3 read access and Redshift access
+  - An Amazon Redshift (Serverless or provisioned) endpoint
+  - An S3 bucket containing `log-data/`, `song-data/`, and `log_json_path.json`
+- Recommended resources for the Compose stack: **≥ 4 GB RAM**, **≥ 2 CPUs**
+
+### 1. Clone and configure environment
+
+```bash
+git clone https://github.com/Dna072/airflow-pipelines.git
+cd airflow-pipelines
+cp env.template .env
 ```
 
-Copy the data from home cloudshell to your own bucket --this is an example
-```commandline
-aws s3 cp ~/log-data/ s3://<your-bucket-name>/log-data/ --recursive
-aws s3 cp ~/song-data/ s3://<your-bucket-name>/song-data/ --recursive
-aws s3 cp ~/log_json_path.json s3://<your-bucket-name>/
+Fill in `.env` with your AWS keys, Redshift host/login/password, and S3 bucket name.
+
+### 2. Prepare source data in S3
+
+Place (or copy) the event logs, song metadata, and JSONPaths file into your bucket:
+
+```text
+s3://<your-bucket>/log-data/
+s3://<your-bucket>/song-data/
+s3://<your-bucket>/log_json_path.json
 ```
 
-List the data in your bucket to be sure it copied over
-```commandline
-aws s3 ls s3://<your-bucket-name>/log-data/
-aws s3 ls s3://<your-bucket-name>/song-data/
-aws s3 ls s3://<your-bucket-name>/log_json_path.json
-```
+> Prefer colocating the bucket in the **same AWS region** as Redshift to reduce transfer cost and latency.
 
-## Initiating the Airflow Web Server
-Ensure [Docker Desktop](https://www.docker.com/products/docker-desktop/) is installed before proceeding.
+### 3. Start the Airflow stack
 
-To bring up the entire app stack up, we use [docker-compose](https://docs.docker.com/engine/reference/commandline/compose_up/) as shown below
-In the `.env` file you can specify airflow variables e.g. port to listen for airflow webserver, default is 8080. 
 ```bash
 docker-compose --env-file .env up -d
 ```
-Visit http://localhost:8080 once all containers are up and running.
 
-### Airflow connections and variables
-Use the file `set_connections_and_variables.template` to create the script `set_connections_and_variables.sh`.
-Enter your AWS user credentials, Redshift connection details and S3 bucket name in this file to have an easy setup of 
-Airflow connections and variables.
+Open the UI: [http://localhost:8080](http://localhost:8080)  
+Default credentials: `airflow` / `airflow`
 
-Once all containers are up run
-```commandline
+### 4. Configure Airflow connections & variables
+
+Copy the template and set your URIs / bucket:
+
+```bash
+cp set_connections_and_variables.template set_connections_and_variables.sh
+# edit aws_credentials URI, redshift URI, and s3_bucket
 docker compose exec --user airflow airflow-webserver sh set_connections_and_variables.sh
 ```
 
-## Configuring Connections in the Airflow Web Server UI
-![Airflow Web Server UI. Credentials: `airflow`/`airflow`.](assets/login.png)
+Alternatively, configure via **Admin → Connections / Variables** in the UI:
 
-On the Airflow web server UI, use `airflow` for both username and password.
-* Post-login, navigate to **Admin > Connections** to add required connections - specifically, `aws_credentials` and `redshift`. You can also add this by running `sh set_connections_and_variables.sh`
-* Don't forget to start your Redshift cluster via the AWS console.
-* After completing these steps, run the DAG, `final_project`, to ensure all tasks are successfully executed.
+| Conn / Variable | Purpose |
+|---|---|
+| `aws_credentials` | AWS access for S3 `COPY` |
+| `redshift` | Warehouse connectivity |
+| `s3_bucket` | Source bucket name |
 
-## Getting Started with the Project
-1. The project template package comprises three key components:
-   * The **DAG template** includes imports and task templates with task dependencies.
-   * The **operators** folder with operator templates.
-   * A **helper class** for SQL transformations.
+### 5. Ensure Redshift is available and run the DAG
 
+1. Start/resume your Redshift workgroup or cluster
+2. Unpause and trigger the `final_project` DAG
+3. Confirm all tasks succeed through the quality gate
 
-## DAG Configuration
-In the DAG, `default parameters` are added based on these guidelines:
-* No dependencies on past runs.
-* Tasks are retried three times on failure.
-* Retries occur every five minutes.
-* Catchup is turned off.
-* No email on retry.
+### Optional: Flower (Celery monitoring)
 
-Additionally, task dependencies are configured to match the flow depicted in the image below:
+```bash
+docker-compose --env-file .env --profile flower up -d
+```
+
+Flower UI: [http://localhost:5555](http://localhost:5555)
+
+---
+
+## Future Improvements
+
+Realistic production hardening paths for this codebase:
+
+| Area | Improvement |
+|---|---|
+| **CI/CD** | GitHub Actions for linting, DAG parse checks, and image builds on every PR |
+| **Infrastructure as Code** | Terraform/CDK for Redshift, S3, IAM roles, and networking |
+| **Transformation layer** | Adopt dbt for versioned models, docs, and lineage on top of staging tables |
+| **Data quality** | Expand beyond row-count asserts with Great Expectations or custom anomaly detection |
+| **Observability** | Metrics + alerts (task SLA misses, COPY failures); OpenLineage for end-to-end lineage |
+| **Data contracts** | Explicit schemas between producers (app logs / catalog) and the warehouse |
+| **Security** | Replace long-lived access keys with IAM roles / temporary credentials; secret backends (AWS Secrets Manager) |
+| **Incremental loading** | Execution-date-scoped S3 prefixes + append/merge patterns for facts at scale |
+| **Warehouse tuning** | Explicit `DISTKEY` / `SORTKEY` strategy on fact and large dimensions |
+| **Testing** | Unit tests for operators; integration tests against a disposable Redshift/local Postgres double |
+
+---
+
+## Lessons Learned
+
+| Decision | Tradeoff |
+|---|---|
+| **Custom operators over inline PythonOperators** | More upfront structure; much better reuse, testing surface, and DAG readability |
+| **Star schema over wide staging tables for analytics** | Extra transform step; dramatically clearer BI queries and dimensional quality checks |
+| **Delete-load dimensions by default** | Simple idempotency for moderate volumes; append/SCD patterns needed as dimensions grow |
+| **Fact rebuilt via CTAS each run** | Clean snapshots and easy local demos; not ideal for very large historical facts without incremental design |
+| **Airflow connections for credentials** | Convenient for local Compose; production should prefer IAM roles and a secrets backend |
+| **EVEN distribution on staging** | Fair for temporary tables; analytical tables need join-aware distribution at scale |
+| **SQL assertion quality checks** | Fast feedback and clear failure modes; complements (does not replace) statistical or schema-contract testing |
+| **CeleryExecutor locally** | Closer to production Airflow topology; heavier than LocalExecutor for laptop demos |
+
+The core engineering lesson: **orchestration quality matters as much as SQL quality**. Retries, explicit dependencies, reusable operators, and a hard quality gate turn a script into a pipeline teams can operate.
+
+---
+
+## Repository Structure
+
+```text
+airflow-pipelines/
+├── assets/                              # UI & DAG graph screenshots
+│   ├── final_project_dag_graph1.png
+│   ├── final_project_dag_graph2.png
+│   └── login.png
+├── dags/
+│   └── final_project.py                 # Main ETL DAG (hourly)
+├── plugins/
+│   ├── helpers/
+│   │   ├── __init__.py
+│   │   └── sql_queries.py               # Staging DDL, inserts, quality cases
+│   └── operators/
+│       ├── __init__.py
+│       ├── stage_redshift.py            # S3 → Redshift COPY
+│       ├── load_fact.py                 # Fact table CTAS load
+│       ├── load_dimension.py            # Dimension delete-load / append
+│       └── data_quality.py              # SQL assertion runner
+├── create_tables.sql                    # Reference warehouse DDL
+├── docker-compose.yaml                  # Airflow + Postgres + Redis stack
+├── Dockerfile                           # Extended Airflow image
+├── env.template                         # Environment variable template
+├── set_connections_and_variables.template
+├── requirements.txt                     # python-dotenv
+├── LICENSE.md
+└── README.md
+```
+
+<details>
+<summary><strong>Legacy / reference tree</strong></summary>
+
+`airflow1/` contains an earlier example DAG layout retained for reference. The active pipeline lives under `dags/` and `plugins/`.
+
+</details>
+
+---
+
+## Screenshots
+
+### Airflow UI Login
+
+![Airflow Web Server login](assets/login.png)
+
+### DAG Graph — Task Dependencies
+
 ![Working DAG with correct task dependencies](assets/final_project_dag_graph2.png)
 
-## Developing Operators
-To complete the project, build four operators for staging data, transforming data, and performing data quality checks. While you can reuse code from Project 2, leverage Airflow's built-in functionalities like connections and hooks whenever possible to let Airflow handle the heavy lifting.
+### DAG Graph — Execution View
 
-### Stage Operator
-Load any JSON-formatted files from S3 to Amazon Redshift using the stage operator. The operator should create and run a SQL COPY statement based on provided parameters, distinguishing between JSON files. It should also support loading timestamped files from S3 based on execution time for backfills.
+![DAG graph execution view](assets/final_project_dag_graph1.png)
 
-### Fact and Dimension Operators
-Utilize the provided SQL helper class for data transformations. These operators take a SQL statement, target database, and optional target table as input. For dimension loads, implement the truncate-insert pattern, allowing for switching between insert modes. Fact tables should support append-only functionality.
+---
 
-### Data Quality Operator
-Create the data quality operator to run checks on the data using SQL-based test cases and expected results. The operator should raise an exception and initiate task retry and eventual failure if test results don't match expectations.
+## Why This Project Matters
 
-## Reviewing Code
-Before diving into development, familiarize yourself with the following files:
-- [plugins/operators/data_quality.py](plugins/operators/data_quality.py)
-- [plugins/operators/load_fact.py](plugins/operators/load_fact.py)
-- [plugins/operators/load_dimension.py](plugins/operators/load_dimension.py)
-- [plugins/operators/stage_redshift.py](plugins/operators/stage_redshift.py)
-- [plugins/helpers/sql_queries.py](plugins/helpers/sql_queries.py)
-- [dags/final_project.py](dags/final_project.py)
+This repository demonstrates senior-level data engineering skills that transfer directly to production platforms:
 
+| Skill | Evidence in this repo |
+|---|---|
+| **Pipeline orchestration** | Airflow DAG with clear dependencies, retries, and hourly automation |
+| **Cloud data movement** | S3 → Redshift `COPY` with JSON and JSONPaths support |
+| **Dimensional modeling** | Star schema with fact songplays and four dimensions |
+| **Operator design** | Reusable, parameterized custom operators instead of one-off scripts |
+| **Data quality as a gate** | SQL tests that fail the DAG when expectations are violated |
+| **Local platform engineering** | Docker Compose with CeleryExecutor, Postgres metastore, and Redis |
+| **Operational thinking** | Idempotent reloads, logging, connection/variable separation, backfill-aware keys |
+| **Honest roadmap** | Clear separation between what is built today and what productionization still requires |
 
+---
+
+<p align="center">
+  <sub>Built as an open-source portfolio project for cloud data warehouse engineering.</sub>
+</p>
